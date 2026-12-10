@@ -46,7 +46,7 @@ function accountFields(fd: FormData) {
     reels_per_day: clampInt(s(fd, "reels_per_day"), 0, 6, 1),
     posts_per_day: clampInt(s(fd, "posts_per_day"), 0, 6, 1),
     posts_per_week: 7 * (clampInt(s(fd, "reels_per_day"), 0, 6, 1) + clampInt(s(fd, "posts_per_day"), 0, 6, 1)),
-    approval_mode: "manual",
+    approval_mode: fd.get("autopilot") === "on" ? "auto" : "manual",
     brand_colors: JSON.stringify(colors),
     avoid: s(fd, "avoid"),
     inspiration: s(fd, "inspiration"),

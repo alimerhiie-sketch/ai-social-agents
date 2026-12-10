@@ -87,6 +87,13 @@ export function AccountForm({ account, action, submitLabel }: { account?: Accoun
       </Group>
 
       <Group title="Posting" hint="When the Publisher posts (your laptop's local time). One slot is used per piece; extra pieces roll to the next free slot.">
+        <label className="flex items-start gap-3 text-sm">
+          <input type="checkbox" name="autopilot" defaultChecked={a?.approval_mode === "auto"} className="mt-1" />
+          <span>
+            <b>Autopilot</b> — no approvals. Scripts go straight to production, finished pieces are scheduled, failed posts are re-slotted,
+            agent upgrades are applied, and the Manager may change posting volume and times itself.
+          </span>
+        </label>
         <div className="grid gap-5 sm:grid-cols-2">
           <Field label="Video times">
             <input name="reel_times" defaultValue={a?.reel_times ?? "13:00, 20:00"} placeholder="13:00, 20:00" className="input" />

@@ -12,6 +12,8 @@ import type { Account, Job } from "../types";
 // and applyBrief() enforces that whatever the agent returns.
 
 export const REVIEW_WEEKDAY = "Sun";
+/** Autopilot accounts have no owner reading the brief, so the loop runs twice a week to learn faster. */
+const AUTOPILOT_REVIEW_WEEKDAYS = ["Sun", "Wed"];
 const WINDOW_DAYS = 7;
 
 type Json = Record<string, unknown>;
@@ -178,10 +180,11 @@ const styleLabel = (id: string) => ART_STYLES.find((s) => s.id === id)?.label ??
 /** Sundays from the nightly cycle (or now, from the dashboard): Analyst, then the Manager's brief. */
 export async function enqueueWeeklyReview(accountId: number, now = false): Promise<number[]> {
   if (!now) {
+    const auto = (await q.account(accountId))?.approval_mode === "auto";
     const weekday = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short" }).format(new Date());
-    if (weekday !== REVIEW_WEEKDAY) return [];
+    if (!(auto ? AUTOPILOT_REVIEW_WEEKDAYS : [REVIEW_WEEKDAY]).includes(weekday)) return [];
     const recent = await sql.get<{ n: number }>(
-      "SELECT COUNT(*) n FROM jobs WHERE kind = 'analyze' AND account_id = ? AND (status IN ('queued','running') OR created_at > datetime('now','-5 days'))",
+      `SELECT COUNT(*) n FROM jobs WHERE kind = 'analyze' AND account_id = ? AND (status IN ('queued','running') OR created_at > datetime('now','-${auto ? 2 : 5} days'))`,
       accountId,
     );
     if (recent?.n) return [];
@@ -298,16 +301,33 @@ export async function briefPrompt(job: Job, a: Account): Promise<string> {
   const feedFormats = a.formats.filter((f) => f === "carousel" || f === "post");
   const styles = a.art_styles.length ? a.art_styles : ["ghibli"];
   const weekPieces = 7 * (a.reels_per_day + a.posts_per_day);
+  const auto = a.approval_mode === "auto";
+  const autopilotBlock = auto
+    ? [
+        "AUTOPILOT — THIS ACCOUNT RUNS WITHOUT ITS OWNER",
+        "Nobody approves anything: scripts go straight to production, rendered pieces are posted, and approved-quality agent upgrades are applied automatically.",
+        "So you are in charge. Besides the mix, you set the account's volume and posting times yourself through `settings` (they take effect for the next scripts):",
+        `- reels_per_day 1–4 (now ${a.reels_per_day}), posts_per_day 0–2 (now ${a.posts_per_day}; 0 pauses feed posts), reel_times / post_times as 'HH:MM, HH:MM' in ${TZ} (one time per piece per day).`,
+        "- The only goal is follower growth. Change a setting when the numbers support it, and say why in settings.why. Keep a value with -1 / ''.",
+        "- Fact for your call on feed posts: their insights are read correctly. Instagram returns explicit zeros (likes, follows and profile visits included) for this account's feed posts, so they are really reaching no one. New accounts with no followers get almost all their reach from reels.",
+        "- Production capacity is limited (one shared runner on a capped Claude plan): stay at or under 4 reels a day per account.",
+        "- `decisions` is only for things no agent can do: a login, connecting a platform, a payment. Do not ask the owner to approve, review or check anything.",
+        "",
+      ]
+    : [];
   return [
     `Today is ${today()}. Write this week's brief for the owner (${prettyDate(start)} – ${prettyDate(end)}) and set next week's mix.`,
     "",
-    "WHAT YOU MAY CHANGE (anything else is the owner's call — put it under decisions)",
+    ...autopilotBlock,
+    auto ? "WHAT YOU MAY CHANGE" : "WHAT YOU MAY CHANGE (anything else is the owner's call — put it under decisions; leave `settings` at -1 / '')",
     JSON.stringify(
       {
-        fixed_volume: `${a.reels_per_day} reel(s) + ${a.posts_per_day} feed post(s) every day = ${weekPieces} pieces a week. You cannot change this.`,
+        volume: auto
+          ? `${a.reels_per_day} reel(s) + ${a.posts_per_day} feed post(s) every day = ${weekPieces} pieces a week. Change it through settings.`
+          : `${a.reels_per_day} reel(s) + ${a.posts_per_day} feed post(s) every day = ${weekPieces} pieces a week. You cannot change this.`,
         enabled_formats: feedFormats,
         enabled_art_styles: styles.map((id) => ({ id, label: styleLabel(id) })),
-        posting_times: { reels: a.reel_times, feed_posts: a.post_times, note: "owner's setting — recommend changes under decisions" },
+        posting_times: { reels: a.reel_times, feed_posts: a.post_times, note: auto ? "change through settings" : "owner's setting — recommend changes under decisions" },
         platforms: a.platforms,
         tiktok: tiktok ? "connected" : "not connected — TikTok posts go out by hand from the phone page, so there are no TikTok numbers",
       },
@@ -445,8 +465,11 @@ export async function applyAnalysis(job: Job, data: unknown): Promise<string> {
   return `${out.headline} · ${out.recommendations.length} recommendation${out.recommendations.length === 1 ? "" : "s"} for the Strategist`;
 }
 
+type Settings = { reels_per_day: number; posts_per_day: number; reel_times: string; post_times: string; why: string };
+
 type BriefOut = {
   headline: string;
+  settings?: Settings;
   mix: { feed_formats: { format: string; share_percent: number }[]; art_styles: { art_style: string; share_percent: number }[]; focus: string; reason: string };
 } & Json;
 
@@ -488,6 +511,8 @@ export async function applyBrief(job: Job, data: unknown): Promise<string> {
   if (!changes.length) changes.push("Kept last week's mix.");
   if (ignored.length) changes.push(`Ignored (not enabled by you): ${ignored.join(", ")}.`);
 
+  if (a.approval_mode === "auto" && out.settings) changes.push(...(await applySettings(a, out.settings)));
+
   const { start, end, stats } = await windowData(a.id);
   const r = await sql.run(
     "INSERT INTO reports (account_id, kind, job_id, period_start, period_end, data, stats, changes) VALUES (?, 'brief', ?, ?, ?, ?, ?, ?)",
@@ -502,6 +527,36 @@ export async function applyBrief(job: Job, data: unknown): Promise<string> {
   next.brief_id = r.lastRowId;
   await q.setSetting(`mix:${a.id}`, JSON.stringify(next));
   return `${out.headline} · ${changes.length} mix change${changes.length === 1 ? "" : "s"}`;
+}
+
+
+/** Autopilot: the Manager's own changes to volume and posting times, clamped to safe bounds. */
+async function applySettings(a: Account, s: Settings): Promise<string[]> {
+  const out: string[] = [];
+  const set: Record<string, string | number> = {};
+  const times = (v: string, n: number) => {
+    const list = [...new Set(String(v ?? "").split(/[,\s]+/).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t)).map((t) => t.padStart(5, "0")))].sort();
+    return list.length >= Math.max(1, n) ? list.join(", ") : "";
+  };
+  const reels = Number(s.reels_per_day);
+  const posts = Number(s.posts_per_day);
+  const newReels = Number.isInteger(reels) && reels >= 1 ? Math.min(4, reels) : a.reels_per_day;
+  const newPosts = Number.isInteger(posts) && posts >= 0 ? Math.min(2, posts) : a.posts_per_day;
+  if (newReels !== a.reels_per_day) set.reels_per_day = newReels;
+  if (newPosts !== a.posts_per_day) set.posts_per_day = newPosts;
+  const rt = s.reel_times ? times(s.reel_times, newReels) : "";
+  const pt = s.post_times ? times(s.post_times, newPosts) : "";
+  if (rt && rt !== a.reel_times) set.reel_times = rt;
+  if (pt && pt !== a.post_times) set.post_times = pt;
+  if (!Object.keys(set).length) return [];
+  set.posts_per_week = 7 * (newReels + newPosts);
+  await sql.run(`UPDATE accounts SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, ...Object.values(set), a.id);
+  if (set.reels_per_day !== undefined) out.push(`Reels per day: ${a.reels_per_day} → ${newReels}`);
+  if (set.posts_per_day !== undefined) out.push(`Feed posts per day: ${a.posts_per_day} → ${newPosts}${newPosts === 0 ? " (paused)" : ""}`);
+  if (set.reel_times) out.push(`Reel times: ${a.reel_times} → ${set.reel_times}`);
+  if (set.post_times) out.push(`Feed post times: ${a.post_times} → ${set.post_times}`);
+  if (s.why) out.push(`Why: ${cut(s.why, 400)}`);
+  return out;
 }
 
 // ---------------------------------------------------------------------------

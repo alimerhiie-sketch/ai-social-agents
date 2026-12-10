@@ -16,7 +16,7 @@ export const AGENTS: AgentDef[] = [
   {
     id: "manager",
     name: "Manager",
-    role: "Runs each account's cycle and steers it. Every Sunday night, after the Analyst's report, it writes you a brief (where the account stands, what the team changes next week, what needs your decision) and sets next week's mix of feed formats and art styles within what you enabled. It never changes posting volume.",
+    role: "Runs each account's cycle and steers it. Every Sunday night, after the Analyst's report, it writes you a brief (where the account stands, what the team changes next week, what needs your decision) and sets next week's mix of feed formats and art styles within what you enabled. On autopilot accounts it also sets posting volume and times itself, twice a week.",
     phase: 4,
     status: "active",
     defaultModel: "sonnet",

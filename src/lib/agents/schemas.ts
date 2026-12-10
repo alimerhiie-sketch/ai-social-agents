@@ -257,6 +257,16 @@ export const managerSchema = obj({
     focus: str("One sentence of creative focus for the Strategist next week (hook style, pillar or topic to push)"),
     reason: str("Why this mix, citing the numbers. If the data is too thin to move, keep the current mix and say so"),
   }),
+  settings: obj(
+    {
+      reels_per_day: int("Autopilot only: reels per day from now on, 1–4. -1 = keep"),
+      posts_per_day: int("Autopilot only: feed posts per day from now on, 0–2 (0 pauses feed posts). -1 = keep"),
+      reel_times: str("Autopilot only: reel posting times, 'HH:MM, HH:MM' in the owner's time zone, one per reel per day. '' = keep"),
+      post_times: str("Autopilot only: feed post times, same format. '' = keep"),
+      why: str("Why, citing the numbers. '' if nothing changes"),
+    },
+    "Account settings you change yourself. Only applied when the account is on autopilot; use -1 / '' to keep a value",
+  ),
   decisions: list(
     obj({
       question: str("A decision only the owner can make, as a question"),

@@ -53,7 +53,7 @@ async function feedback(accountId: number) {
     accountId,
   );
   const rejected = await sql.all<{ title: string; format: string; hook: string; feedback: string }>(
-    "SELECT title, format, hook, feedback FROM content WHERE account_id = ? AND status = 'rejected' ORDER BY id DESC LIMIT 10",
+    "SELECT title, format, hook, feedback FROM content WHERE account_id = ? AND status = 'rejected' AND COALESCE(feedback, '') NOT LIKE 'Expired:%' ORDER BY id DESC LIMIT 10",
     accountId,
   );
   if (!approved.length && !rejected.length) return "OWNER FEEDBACK\n(none yet — this is the first batch)";

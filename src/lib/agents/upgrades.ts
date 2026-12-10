@@ -243,7 +243,7 @@ async function outcome(agent: string, accountId: number | null, cond: string, ar
   const failNote = jobs.failed ? `${jobs.failed} failed run${jobs.failed === 1 ? "" : "s"}` : "";
   if (agent === "strategist") {
     const r = await sql.get<{ total: number; good: number; bad: number }>(
-      `SELECT COUNT(*) total, SUM(c.status IN ${PASSED}) good, SUM(c.status = 'rejected') bad
+      `SELECT COUNT(*) total, SUM(c.status IN ${PASSED}) good, SUM(c.status = 'rejected' AND COALESCE(c.feedback, '') NOT LIKE 'Expired:%') bad
        FROM content c JOIN jobs j ON j.id = c.job_id WHERE j.agent = ?${acc} AND ${cond}`,
       agent,
       ...a,
@@ -271,7 +271,7 @@ async function outcome(agent: string, accountId: number | null, cond: string, ar
   const r = await sql.get<{ total: number; good: number; bad: number }>(
     `SELECT COUNT(*) total,
        SUM(c.status IN ${SHIPPED} AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.ref_id = j.ref_id AND k.kind = j.kind AND k.id > j.id AND k.status = 'done')) good,
-       SUM(c.status = 'rejected' OR EXISTS (SELECT 1 FROM jobs k WHERE k.ref_id = j.ref_id AND k.kind = j.kind AND k.id > j.id AND k.status = 'done')) bad
+       SUM((c.status = 'rejected' AND COALESCE(c.feedback, '') NOT LIKE 'Expired:%') OR EXISTS (SELECT 1 FROM jobs k WHERE k.ref_id = j.ref_id AND k.kind = j.kind AND k.id > j.id AND k.status = 'done')) bad
      FROM jobs j JOIN content c ON c.id = j.ref_id WHERE j.agent = ? AND j.status = 'done'${acc} AND ${cond}`,
     agent,
     ...a,

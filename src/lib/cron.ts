@@ -1,6 +1,7 @@
 import { q, sql, pinD1 } from "./db";
 import { isoDate, todayLocal, TZ } from "./dates";
-import { captionFor, nextSlot } from "./publish/schedule";
+import { captionFor } from "./publish/schedule";
+import { isAutopilot, runAutopilot, scheduleReady } from "./autopilot";
 import * as graph from "./publish/instagram";
 import * as composio from "./publish/composio";
 import * as tiktok from "./publish/tiktok";
@@ -15,8 +16,9 @@ import { enqueueWeeklyReview } from "./analytics/review";
 // Runs every 5 minutes on Cloudflare (worker.ts → scheduled). This is what replaces the laptop:
 //  1. post whatever Instagram posts are due (two-phase: create container → publish when processed)
 //  2. read Instagram insights of posted pieces at 1h / 24h / 72h / 7d, and the account once a day
-//  3. once a night: weekly review (Sundays), find trends, script the coming days, produce, schedule
-//  4. wake the GitHub Actions runner if there's work it can do
+//  3. autopilot accounts: approve, produce, sign off, schedule and re-slot failed posts on their own (autopilot.ts)
+//  4. once a night: weekly review (Sundays), find trends, script the coming days, produce, schedule
+//  5. wake the GitHub Actions runner if there's work it can do
 
 const NIGHTLY_HOUR = 3; // 03:00 in the owner's time zone
 /** A post this late (cron outage, or it sat on the phone page) is not sent on its own: press Retry now to send it anyway. */
@@ -30,6 +32,11 @@ export async function runCron(env: HqEnv & { DB: unknown }) {
     notes.push(...(await publishDue()));
   } catch (e) {
     notes.push(`publish error: ${(e as Error).message}`);
+  }
+  try {
+    notes.push(...(await runAutopilot()));
+  } catch (e) {
+    notes.push(`autopilot error: ${(e as Error).message}`);
   }
   try {
     notes.push(...(await collectMetrics()));
@@ -194,25 +201,10 @@ async function nightly(): Promise<string[]> {
     out.push(`${a.name}: queued ${ids.length} planning jobs`);
     // Once a week the Agent Developer proposes upgrades for the other agents (applied only when you approve).
     if (await enqueueWeeklyDevelop(a.id)) out.push(`${a.name}: queued the weekly Agent Developer run`);
-    // Produce everything you've approved.
-    for (const c of await q.content({ accountId: a.id, status: "approved", limit: 100 })) await enqueueProduce(c.id);
-    // Schedule everything you've signed off as ready to post.
-    for (const c of await q.content({ accountId: a.id, status: "ready", limit: 100 })) {
-      if (!c.media) continue;
-      const at = await nextSlot(a, c);
-      const igApi = !!(await q.connection(a.id, "instagram"));
-      const want = (c.platform === "both" ? ["instagram", "tiktok"] : [c.platform]).filter((p) => a.platforms.includes(p));
-      for (const platform of want)
-        await sql.run(
-          "INSERT INTO posts (content_id, account_id, platform, method, status, scheduled_at) VALUES (?, ?, ?, ?, 'scheduled', ?)",
-          c.id,
-          a.id,
-          platform,
-          platform === "instagram" && igApi ? "api" : "phone",
-          at,
-        );
-      if (want.length) await sql.run("UPDATE content SET status = 'scheduled', updated_at = datetime('now') WHERE id = ?", c.id);
-    }
+    // Produce everything you've approved (autopilot accounts approve and produce on their own, every 5 minutes).
+    if (!isAutopilot(a)) for (const c of await q.content({ accountId: a.id, status: "approved", limit: 100 })) await enqueueProduce(c.id);
+    // Schedule everything you've signed off as ready to post (autopilot accounts do this every 5 minutes).
+    if (!isAutopilot(a)) out.push(...(await scheduleReady(a, false)).map((n) => `${a.name}: ${n}`));
   }
   out.push(...(await cleanupMedia()));
   return out;

@@ -34,7 +34,7 @@ export async function developerPrompt(job: Job, a: Account): Promise<string> {
     a.id,
   );
   const rejected = await sql.all<{ id: number; title: string; format: string; hook: string; feedback: string }>(
-    "SELECT id, title, format, hook, feedback FROM content WHERE account_id = ? AND status = 'rejected' ORDER BY updated_at DESC LIMIT 15",
+    "SELECT id, title, format, hook, feedback FROM content WHERE account_id = ? AND status = 'rejected' AND COALESCE(feedback, '') NOT LIKE 'Expired:%' ORDER BY updated_at DESC LIMIT 15",
     a.id,
   );
   const notes = await sql.all<{ id: number; title: string; format: string; status: string; feedback: string }>(
