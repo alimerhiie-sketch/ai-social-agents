@@ -9,7 +9,7 @@ import { prettyDate } from "@/lib/dates";
 
 const COLUMNS: { status: string; title: string; hint: string; phase?: number }[] = [
   { status: "scripted", title: "To review", hint: "Scripts waiting for you" },
-  { status: "approved", title: "Approved", hint: "Ready for production" },
+  { status: "approved", title: "Approved", hint: "Waiting for production (autopilot produces 2 days ahead)" },
   { status: "producing", title: "Producing", hint: "Painting, voicing, rendering" },
   { status: "review", title: "Final review", hint: "Watch it, then approve" },
   { status: "ready", title: "Ready to post", hint: "Schedule it" },

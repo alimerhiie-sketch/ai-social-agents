@@ -48,7 +48,7 @@ async function expireScripts(a: Account): Promise<string[]> {
   const today = todayLocal();
   const late = await sql.run(
     `UPDATE content SET status = 'rejected', feedback = ?, updated_at = datetime('now')
-     WHERE account_id = ? AND status = 'scripted' AND planned_date IS NOT NULL AND planned_date < ?`,
+     WHERE account_id = ? AND status IN ('scripted','approved') AND planned_date IS NOT NULL AND planned_date < ?`,
     `${EXPIRED_NOTE} its day passed before it was produced (autopilot housekeeping, not a quality judgment).`,
     a.id,
     today,
@@ -70,6 +70,9 @@ async function expireScripts(a: Account): Promise<string[]> {
 }
 
 async function produceUpcoming(a: Account): Promise<string[]> {
+  // Every fresh script is approved at once, so nothing ever sits in "To review"; production still only
+  // takes the next few days, which keeps the runner's queue short.
+  await sql.run("UPDATE content SET status = 'approved', updated_at = datetime('now') WHERE account_id = ? AND status = 'scripted'", a.id);
   const until = addDays(todayLocal(), PRODUCE_AHEAD_DAYS);
   const due = await sql.all<{ id: number }>(
     `SELECT id FROM content WHERE account_id = ? AND status IN ('scripted','approved') AND (planned_date IS NULL OR planned_date <= ?)
